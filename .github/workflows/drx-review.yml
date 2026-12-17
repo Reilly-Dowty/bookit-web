@@ -14,6 +14,13 @@ permissions:
 
 jobs:
   drx:
+    # One review per PR at a time, newest wins (measured by the reviewer itself on
+    # this file: no concurrency group). The timeout is the second half of the same
+    # finding: a hung self-hosted job otherwise sits queued-in-progress forever.
+    concurrency:
+      group: drx-${{ github.ref }}
+      cancel-in-progress: true
+    timeout-minutes: 25
     runs-on: [self-hosted, Windows, X64, drx-local]
     steps:
       - uses: actions/checkout@v4
@@ -77,12 +84,16 @@ jobs:
           node "$OCR" config set model "$MODEL"
 
       - name: Review the pull request
-        id: drx
         shell: bash
+        env:
+          # The reviewer's own finding on this file: inline ${{ github.base_ref }}
+          # in a run block is script injection - a branch name containing shell
+          # metacharacters is interpolated into the script. Pass it as an env var
+          # and quote the expansion.
+          BASE_REF: ${{ github.base_ref }}
         run: |
           set -uo pipefail
-          drx review --from "origin/${{ github.base_ref }}"
-          echo "rc=$?" >> "$GITHUB_OUTPUT"
+          drx review --from "origin/${BASE_REF}"
 
       - name: Post the review as a PR comment
         if: always()
