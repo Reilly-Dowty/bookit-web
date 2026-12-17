@@ -1,0 +1,93 @@
+name: drx dual-engine review
+
+# Runs on our own Windows box (the local model gateway is LAN-only, so no GitHub-hosted
+# runner can reach it). Runner: gameserver-mini, label drx-local.
+# drx is a private repo, so it is installed here with the DRX_GH_PAT repo secret.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  drx:
+    runs-on: [self-hosted, Windows, X64, drx-local]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install drx and the engines
+        shell: bash
+        env:
+          PAT: ${{ secrets.DRX_GH_PAT }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch v0.3.0 \
+            "https://x-access-token:${PAT}@github.com/Reilly-Dowty/drx.git" "$RUNNER_TEMP/drx"
+          npm install -g "$RUNNER_TEMP/drx" @alibaba-group/open-code-review openqodex
+          drx --version
+
+      - name: Configure the LLM engine
+        shell: bash
+        env:
+          KEY: ${{ secrets.OPENAI_API_KEY }}
+          BASE: ${{ vars.OPENAI_BASE_URL }}
+          MODEL: ${{ vars.OPENAI_MODEL }}
+        run: |
+          set -euo pipefail
+          OCR="$(npm root -g)/@alibaba-group/open-code-review/bin/ocr.js"
+          node "$OCR" config set provider drx-gateway
+          node "$OCR" config set custom_providers.drx-gateway.url "$BASE"
+          node "$OCR" config set custom_providers.drx-gateway.protocol openai
+          node "$OCR" config set custom_providers.drx-gateway.api_key "$KEY"
+          node "$OCR" config set model "$MODEL"
+
+      - name: Review the pull request
+        id: drx
+        shell: bash
+        run: |
+          set -uo pipefail
+          drx review --from "origin/${{ github.base_ref }}"
+          echo "rc=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Post the review as a PR comment
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -uo pipefail
+          [ -f .drx/latest/report.md ] || { echo "no report (nothing to review?)"; exit 0; }
+          c=$(jq -c '.counts' .drx/latest/report.json)
+          verdict=$(echo "$c" | jq -r 'if .critical > 0 then "blocked: critical findings" elif .major > 0 then "needs work: major findings" else "looks clean" end)')
+          {
+            echo "### 🔍 drx dual-engine review"
+            echo "> engines: open-code-review (LLM) × openqodex scanners · verdict: **$verdict** · counts: $(echo "$c" | jq -r 'to_entries|map("\(.key) \(.value)")|join(" · ")')"
+            echo
+            cat .drx/latest/report.md
+            echo
+            echo "<!-- drx-review -->"
+          } > /tmp/drx-comment.md
+          id=$(gh api "repos/{owner}/{repo}/issues/$PR/comments" --jq '.[] | select(.body | contains("drx-review")) | .id' | head -1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/{owner}/{repo}/issues/comments/$id" -F body=@/tmp/drx-comment.md > /dev/null && echo "updated drx comment $id"
+          else
+            gh pr comment "$PR" --body-file /tmp/drx-comment.md
+          fi
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: drx-report
+          path: .drx/latest/
+          if-no-files-found: ignore
