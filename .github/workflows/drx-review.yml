@@ -25,15 +25,24 @@ jobs:
           node-version: 22
 
       - name: Make Git Bash visible (Windows runner)
-        # Measured 2026-12-17 on gameserver-mini, two runs:
-        #  - shell: bash -> "bash: command not found". The machine PATH has
-        #    "C:\Program Files\Git\cmd" (git.exe only); bash.exe is in Git\bin.
-        #  - shell: pwsh -> "pwsh: command not found". PowerShell 7 is NOT installed
-        #    here; only Windows PowerShell 5.1 at C:\Windows\System32\WindowsPowerShell\v1.0.
-        # So: use the runner's built-in `powershell` shell (always present on Windows
-        # runners, no external lookup) to append Git\bin to PATH for the rest of the job.
-        shell: powershell
-        run: '"C:\Program Files\Git\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append'
+        # Measured 2026-12-17 on gameserver-mini, three runs of this step:
+        #  1. shell: bash    -> "bash: command not found". Machine PATH has
+        #     "C:\Program Files\Git\cmd" (git.exe only); bash.exe is in Git\bin.
+        #  2. shell: pwsh    -> "pwsh: command not found". PowerShell 7 is NOT
+        #     installed here; only 5.1 at C:\Windows\System32\WindowsPowerShell\v1.0.
+        #  3. shell: powershell -> ".ps1 cannot be loaded because running scripts is
+        #     disabled on this system" (PSSecurityException, exit 1). This box's PowerShell
+        #     execution policy is Restricted, and the runner dot-sources the step script,
+        #     so the built-in powershell shell cannot run here without a system change.
+        # shell: cmd is built into every Windows runner, resolves cmd.exe from System32,
+        # and is not subject to the execution policy. Keep this step ASCII-only.
+        shell: cmd
+        # The runner process was started before GitHub CLI was installed, and Git\bin /
+        # chocolatey (jq) are not on the job PATH, so name every directory this job needs.
+        run: |
+          >>"%GITHUB_PATH%" echo C:\Program Files\Git\bin
+          >>"%GITHUB_PATH%" echo C:\Program Files\GitHub CLI
+          >>"%GITHUB_PATH%" echo C:\ProgramData\chocolatey\bin
 
       - name: Install drx and the engines
         shell: bash
