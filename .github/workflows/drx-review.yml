@@ -59,7 +59,12 @@ jobs:
           set -euo pipefail
           git clone --depth 1 --branch v0.3.0 \
             "https://x-access-token:${PAT}@github.com/Reilly-Dowty/drx.git" "$RUNNER_TEMP/drx"
-          npm install -g "$RUNNER_TEMP/drx" @alibaba-group/open-code-review openqodex
+          # Pinned to the versions the green runs used (measured 2026-12-17: the
+          # runner installed open-code-review 1.14.14 + openqodex 0.31.0 and both
+          # reviews ran clean). Unpinned installs resolve to `latest`, which makes
+          # a green run non-reproducible - a package update can break the review
+          # pipeline between runs. Bump deliberately, with a test run.
+          npm install -g "$RUNNER_TEMP/drx" @alibaba-group/open-code-review@1.14.14 openqodex@0.31.0
           # drx has no --version flag (measured run 4, job 154542318318:147:
           # `drx: unknown command "--version" - try review|scan|gate|remember|tools|...`
           # exits 2, which failed the step). "drx tools" is the built-in doctor:
@@ -120,6 +125,12 @@ jobs:
           cat > .drx/latest/counts.jq <<'JQ'
           .counts | to_entries | map(select(.value > 0) | "\(.key)=\(.value)") | (if length == 0 then "no findings" else join(" + ") end)
           JQ
+          # report.md alone is not enough: the two jq programs below read
+          # report.json. This shell runs `set -uo pipefail` (no -e), so a missing
+          # report.json would leave $counts/$verdict EMPTY and post a malformed
+          # comment (a review that reports nothing looks like one that found
+          # nothing). Guard the file the summary is built from.
+          [ -f .drx/latest/report.json ] || { echo "no report.json (cannot summarize)"; exit 0; }
           counts=$(jq -r -f .drx/latest/counts.jq .drx/latest/report.json)
           verdict=$(jq -r -f .drx/latest/verdict.jq .drx/latest/report.json)
           # Write inside the workspace: gh.exe is a Windows binary, so a Git-Bash
@@ -132,7 +143,10 @@ jobs:
             echo
             echo "<!-- drx-review -->"
           } > .drx/latest/drx-comment.md
-          id=$(gh api "repos/{owner}/{repo}/issues/$PR/comments" --jq '.[] | select(.body | contains("drx-review")) | .id' | head -1)
+          # --paginate: gh api returns only the FIRST page (30 items). Past 30
+          # comments on a PR, our drx-review comment sits on a later page, the
+          # lookup finds nothing, and every push posts a duplicate.
+          id=$(gh api --paginate "repos/{owner}/{repo}/issues/$PR/comments" --jq '.[] | select(.body | contains("drx-review")) | .id' | head -1)
           if [ -n "$id" ]; then
             gh api -X PATCH "repos/{owner}/{repo}/issues/comments/$id" -F body=@.drx/latest/drx-comment.md > /dev/null && echo "updated drx comment $id"
           else
