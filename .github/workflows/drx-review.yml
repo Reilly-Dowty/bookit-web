@@ -53,7 +53,13 @@ jobs:
           git clone --depth 1 --branch v0.3.0 \
             "https://x-access-token:${PAT}@github.com/Reilly-Dowty/drx.git" "$RUNNER_TEMP/drx"
           npm install -g "$RUNNER_TEMP/drx" @alibaba-group/open-code-review openqodex
-          drx --version
+          # drx has no --version flag (measured run 4, job 154542318318:147:
+          # `drx: unknown command "--version" — try review|scan|gate|remember|tools|...`
+          # → exit 2, which failed the step). "drx tools" is the built-in doctor:
+          # it reports the engines it can resolve. Tolerant: a missing engine is
+          # diagnosed in the log, and the review step is the real gate.
+          which drx; which drx.cmd 2>/dev/null || true
+          drx tools || true
 
       - name: Configure the LLM engine
         shell: bash
