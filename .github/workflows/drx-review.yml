@@ -25,10 +25,14 @@ jobs:
           node-version: 22
 
       - name: Make Git Bash visible (Windows runner)
-        # Measured 2026-12-17: this runner's PATH has "C:\Program Files\Git\cmd" (git.exe only),
-        # so every shell: bash step dies with "bash: command not found" (runner ScriptHandler
-        # Which2). bash.exe lives in Git\bin. Adding it here scopes the fix to this job.
-        shell: pwsh
+        # Measured 2026-12-17 on gameserver-mini, two runs:
+        #  - shell: bash -> "bash: command not found". The machine PATH has
+        #    "C:\Program Files\Git\cmd" (git.exe only); bash.exe is in Git\bin.
+        #  - shell: pwsh -> "pwsh: command not found". PowerShell 7 is NOT installed
+        #    here; only Windows PowerShell 5.1 at C:\Windows\System32\WindowsPowerShell\v1.0.
+        # So: use the runner's built-in `powershell` shell (always present on Windows
+        # runners, no external lookup) to append Git\bin to PATH for the rest of the job.
+        shell: powershell
         run: '"C:\Program Files\Git\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append'
 
       - name: Install drx and the engines
