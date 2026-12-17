@@ -70,7 +70,10 @@ jobs:
           # exits 2, which failed the step). "drx tools" is the built-in doctor:
           # it reports the engines it can resolve. Tolerant: a missing engine is
           # diagnosed in the log, and the review step is the real gate.
-          which drx; which drx.cmd 2>/dev/null || true
+          # measured run on PR#1 (2026-12-17): under `set -e` the FIRST command in
+          # an `A; B` pair aborts the step when it fails, so `|| true` on the
+          # second one guards nothing. Guard every diagnostic command.
+          which drx || true; which drx.cmd 2>/dev/null || true
           drx tools || true
 
       - name: Configure the LLM engine
@@ -120,6 +123,7 @@ jobs:
           .counts
           | if (.critical // 0) > 0 then "blocked: critical findings"
             elif (.major // 0) > 0 then "needs work: major findings"
+            elif (. | length) == 0 then "no counts (report.json schema?)"
             else "looks clean" end
           JQ
           cat > .drx/latest/counts.jq <<'JQ'

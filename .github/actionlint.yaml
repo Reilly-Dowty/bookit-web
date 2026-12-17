@@ -1,0 +1,14 @@
+# actionlint config (schema from `actionlint -init-config`, actionlint 1.7.7).
+# Declares the runner label that .github/workflows/drx-review.yml targets,
+# so the runner-label check stays clean locally and in the ci job.
+self-hosted-runner:
+  labels:
+    - "drx-local"
+
+# Configuration variables: declare the ones the workflow references, so
+# actionlint validates their spelling.
+# 1.7.7 schema: config-variables is a LIST of names, not a map - a map fails
+# the config load with "cannot unmarshal !!map into []string" (rc=3, measured).
+config-variables:
+  - "OPENAI_BASE_URL"
+  - "OPENAI_MODEL"
