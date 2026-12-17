@@ -54,8 +54,8 @@ jobs:
             "https://x-access-token:${PAT}@github.com/Reilly-Dowty/drx.git" "$RUNNER_TEMP/drx"
           npm install -g "$RUNNER_TEMP/drx" @alibaba-group/open-code-review openqodex
           # drx has no --version flag (measured run 4, job 154542318318:147:
-          # `drx: unknown command "--version" — try review|scan|gate|remember|tools|...`
-          # → exit 2, which failed the step). "drx tools" is the built-in doctor:
+          # `drx: unknown command "--version" - try review|scan|gate|remember|tools|...`
+          # exits 2, which failed the step). "drx tools" is the built-in doctor:
           # it reports the engines it can resolve. Tolerant: a missing engine is
           # diagnosed in the log, and the review step is the real gate.
           which drx; which drx.cmd 2>/dev/null || true
@@ -93,21 +93,39 @@ jobs:
         run: |
           set -uo pipefail
           [ -f .drx/latest/report.md ] || { echo "no report (nothing to review?)"; exit 0; }
-          c=$(jq -c '.counts' .drx/latest/report.json)
-          verdict=$(echo "$c" | jq -r 'if .critical > 0 then "blocked: critical findings" elif .major > 0 then "needs work: major findings" else "looks clean" end)')
+          # The jq programs live in files. Measured run 5 (job 154544728661:223):
+          # an inline program inside $( ) inside a YAML block broke the step -
+          #   jq: error: syntax error, unexpected INVALID_CHARACTER ... column 124
+          # from a stray ")" that bash and jq read differently. Files are unambiguous.
+          # Both programs start at .counts (measured: reading them off the report
+          # root made the verdict say "looks clean" with 3 majors present, because
+          # .critical/.major do not exist at the root - `// 0` hid the bug).
+          cat > .drx/latest/verdict.jq <<'JQ'
+          .counts
+          | if (.critical // 0) > 0 then "blocked: critical findings"
+            elif (.major // 0) > 0 then "needs work: major findings"
+            else "looks clean" end
+          JQ
+          cat > .drx/latest/counts.jq <<'JQ'
+          .counts | to_entries | map(select(.value > 0) | "\(.key)=\(.value)") | (if length == 0 then "no findings" else join(" + ") end)
+          JQ
+          counts=$(jq -r -f .drx/latest/counts.jq .drx/latest/report.json)
+          verdict=$(jq -r -f .drx/latest/verdict.jq .drx/latest/report.json)
+          # Write inside the workspace: gh.exe is a Windows binary, so a Git-Bash
+          # /tmp path it receives does not resolve. Relative paths do.
           {
-            echo "### 🔍 drx dual-engine review"
-            echo "> engines: open-code-review (LLM) × openqodex scanners · verdict: **$verdict** · counts: $(echo "$c" | jq -r 'to_entries|map("\(.key) \(.value)")|join(" · ")')"
+            echo "### drx dual-engine review"
+            echo "> engines: open-code-review (LLM) x openqodex scanners | verdict: **$verdict** | counts: $counts"
             echo
             cat .drx/latest/report.md
             echo
             echo "<!-- drx-review -->"
-          } > /tmp/drx-comment.md
+          } > .drx/latest/drx-comment.md
           id=$(gh api "repos/{owner}/{repo}/issues/$PR/comments" --jq '.[] | select(.body | contains("drx-review")) | .id' | head -1)
           if [ -n "$id" ]; then
-            gh api -X PATCH "repos/{owner}/{repo}/issues/comments/$id" -F body=@/tmp/drx-comment.md > /dev/null && echo "updated drx comment $id"
+            gh api -X PATCH "repos/{owner}/{repo}/issues/comments/$id" -F body=@.drx/latest/drx-comment.md > /dev/null && echo "updated drx comment $id"
           else
-            gh pr comment "$PR" --body-file /tmp/drx-comment.md
+            gh pr comment "$PR" --body-file .drx/latest/drx-comment.md
           fi
 
       - name: Upload the report
